@@ -4,27 +4,40 @@ if (!defined('IN_OAOOA')) {
     exit('Access Denied');
 }
 
-//runlog('aaaauploadafter',time());
-//
-//error_reporting(E_ALL);
 @set_time_limit(0);
 ini_set('memory_limit', -1);
 @ini_set('max_execution_time', 0);
 global $_G;
+if(!empty($_config['idle']) && empty($_GET['debug'])){
+    $zero=dgmdate(TIMESTAMP,'Y-m-d');
+    $isnight=0;
+    foreach($_config['idletime'] as $idletime){
+        list($starttime,$endtime)=explode('-',$idletime);
+        if(TIMESTAMP>strtotime($zero.' '.$starttime) && TIMESTAMP<strtotime($zero.' '.$endtime)){
+            $isnight=1;
+            break;
+        }
+    }
+    if(!$isnight) exit('仅夜间执行');
+}
+$depth = isset($_GET['depth']) ? intval($_GET['depth']) : 0;
+if ($depth > 100) {                           // ② 深度兜底
+    exit(json_encode(['error' => 'recursion too deep']));
+}
 $locked = true;
-$processnum = getglobal('config/thumbprocessnum') ? getglobal('config/thumbprocessnum') : 1;
+$processnum = getglobal('config/thumbprocessnum') ? getglobal('config/thumbprocessnum') : 10;
 for ($i = 0; $i < $processnum; $i++) {
-    $processname = 'DZZ_LOCK_PICHOMEGETTHUMB' . $i;
-    if (!dzz_process::islocked($processname, 60 * 15)) {
+    $processname = 'DZZ_LOCK_PICHOMEGETTHUMB' . $i.$_GET['appid'];
+    if (!dzz_process::islocked($processname, 60 * 60)) {
         $locked = false;
         break;
     }
 }
-$limit = 100;
+$limit = 10;
 $start = $i * $limit;
 //dzz_process::unlock($processname);
-if ($locked && empty($_GET['rid'])) {
-    exit(json_encode(array('error' => '进程已被锁定请稍后再试')));
+if ($locked && empty($_GET['rid']) && empty($_GET['debug'])) {
+    exit(json_encode(array('error' => '进程已被锁定请稍后再试=='.$i)));
 }
 $imageCacheName = 'PICHOMETHUMBSTATUS';
 $docCacheName = 'PICHOMEDOCSTATUS';
@@ -67,12 +80,17 @@ foreach ($thumbStatus as $v) {
     }
 }
 if (!$thumbState) exit(json_encode(array('error' => '未开启缩略图转换')));
-$appids = [''];
+$appids = [];
 $appdata = [];
-foreach (DB::fetch_all("select appid,path,`type` from %t where (`type` = %d or `type` = %d ) and isdelete < 1", array('pichome_vapp', 1, 3, 1)) as $v) {
-    if ($v['type'] == 3 || IO::checkfileexists($v['path'], 1)) {
-        $appids[] = $v['appid'];
-        $appdata[$v['appid']] = $v;
+if($_GET['appid']){
+    $appids = [$_GET['appid']];
+}else{
+    $appids=[];
+    foreach (DB::fetch_all("select appid,path,`type` from %t where (`type` = %d or `type` = %d ) and isdelete < 1", array('pichome_vapp', 1, 3, 1)) as $v) {
+        if ($v['type'] == 3 || IO::checkfileexists($v['path'], 1)) {
+            $appids[] = $v['appid'];
+            $appdata[$v['appid']] = $v;
+        }
     }
 }
 
@@ -114,7 +132,7 @@ if ($datas) {
         } else {
             $type = getQcosExt($ext);
 
-            if (empty($type) || !isset($status[$type]) || !isset($status[$type][$metadata['bz']]) || !$status[$dzztype]['dzz::']) {
+            if (empty($type) || !isset($thumbStatus[$type]) || !isset($thumbStatus[$type][$metadata['bz']]) || !$thumbStatus[$dzztype]['dzz::']) {
                 dzz_process::unlock($processname1);
                 continue;
             }
@@ -136,20 +154,21 @@ if ($datas) {
             //调用系统获取缩略图
             $returnurl = IO::getThumb($v['rid'], $thumbsign, 0, 1, 1);
             dzz_process::unlock($processname1);
-        }catch (Exception $e){
+        }catch (Throwable  $e){
             runlog('createThumbError',$e->getMessage()."\t".$v['rid']);
             dzz_process::unlock($processname1);
+            exit(json_encode(array('error' => '获取缩略图失败')));
         }
         //exit('aaaa');
 
     }
     dzz_process::unlock($processname);
-    if (DB::result_first("select count(r.rid)
+    if (DB::result_first("select (r.rid)
 from %t t left join %t r on t.rid = r.rid  
 where (t.sstatus < 1 or t.lstatus < 1) and  ((t.ltimes+t.stimes) < %d) and r.isdelete = 0 and r.appid in(%n)",
         array('thumb_record', 'pichome_resources', 6, $appids))) {
-        sleep(2);
-        dfsockopen(getglobal('localurl') . 'misc.php?mod=getthumb', 0, '', '', false, '', 1);
+        sleep(1);
+        dfsockopen(getglobal('localurl') . 'misc.php?mod=getthumb&appid='.$_GET['appid'].'&depth='.($depth+1), 0, '', '', false, '', 1);
     }
 } else {
     dzz_process::unlock($processname);
