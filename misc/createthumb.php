@@ -99,7 +99,7 @@ foreach ($needcreate as $v) {
         }
     } else {
         $type = getQcosExt($ext);
-        if (!(isset($thumbStatus[$dzztype][$metadata['bz']]) && $thumbStatus[$type][$metadata['bz']]) && !$status[$dzztype]['dzz::']) {
+        if (!(isset($thumbStatus[$dzztype][$metadata['bz']]) && $thumbStatus[$type][$metadata['bz']]) && !$thumbStatus[$dzztype]['dzz::']) {
             dzz_process::unlock($processname1);
             continue;
         }
